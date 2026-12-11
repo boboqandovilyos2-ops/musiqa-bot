@@ -1,0 +1,10 @@
+.tmp/
+bin/
+__pycache__/
+*.db
+*.db-journal
+*.log
+*.pid
+*.zip
+.env
+.git/

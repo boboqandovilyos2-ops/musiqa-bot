@@ -1,0 +1,12 @@
+entrypoint = "bot.py"
+modules = ["python-3.11"]
+hidden = [".env", ".tmp", "bin", "*.db", "*.log", "*.pid", "*.zip", "__pycache__"]
+
+[gitHubImport]
+requiredFiles = [".replit", "replit.nix"]
+
+[deployment]
+deploymentTarget = "vm"
+build = "python -m pip install -r requirements.txt"
+run = ["python", "bot.py"]
+ignorePorts = true

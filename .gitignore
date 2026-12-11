@@ -1,0 +1,27 @@
+# Maxfiy sozlamalar
+.env
+.env.*
+!.env.example
+
+# Virtual muhit va kesh
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Bot ma'lumotlari (maxfiy)
+*.db
+*.db-journal
+*.log
+*.pid
+.tmp/
+
+# Windows uchun yuklangan ffmpeg (Replit/Linux'da avtomatik olinadi)
+bin/
+
+# Arxitektura fayllari
+*.zip
+
+# Tizim fayllari
+.DS_Store
+Thumbs.db

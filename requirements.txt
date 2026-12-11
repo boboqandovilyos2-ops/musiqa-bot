@@ -1,0 +1,6 @@
+aiogram>=3.20
+aiohttp>=3.9
+shazamio>=0.9
+yt-dlp>=2025.1
+imageio-ffmpeg>=0.5
+python-dotenv>=1.0
