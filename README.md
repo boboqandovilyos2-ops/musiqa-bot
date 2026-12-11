@@ -1,5 +1,7 @@
 # 🎧 Musicbot — musiqa aniqlovchi Telegram bot
 
+[![Replit'da ochish](https://replit.com/badge/github/boboqandovilyos2-ops/musiqa-bot)](https://replit.com/github/boboqandovilyos2-ops/musiqa-bot)
+
 Bot: **@musicplayeruz_bot**
 Admin: `1812022847`
 
