@@ -1,5 +1,6 @@
 # 🎧 Musicbot — musiqa aniqlovchi Telegram bot
 
+[![Render'ga joylash](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/boboqandovilyos2-ops/musiqa-bot)
 [![Replit'da ochish](https://replit.com/badge/github/boboqandovilyos2-ops/musiqa-bot)](https://replit.com/github/boboqandovilyos2-ops/musiqa-bot)
 
 Bot: **@musicplayeruz_bot**
@@ -64,14 +65,15 @@ python -m pip install -U yt-dlp
 - `/stats` — foydalanuvchilar soni va ish vaqti
 - `/broadcast <matn>` — barcha foydalanuvchilarga xabar
 
-## GitHub va Replit
+## GitHub, Render va Replit
 
 - GitHub: **https://github.com/boboqandovilyos2-ops/musiqa-bot**
-- Replit'ga import: **Create App → Import from GitHub** → repo tanlang
-- Replit Secrets: `BOT_TOKEN`, `ADMIN_IDS`
-- Deploy: **Reserved VM** (bot uzluksiz ishlashi uchun)
+- Render (tavsiya): **New → Blueprint** → repo tanlang → `BOT_TOKEN`,
+  `ADMIN_IDS` kiriting → **Apply**
+- Replit: **Create App → Import from GitHub** → repo tanlang →
+  Secrets: `BOT_TOKEN`, `ADMIN_IDS` → **Reserved VM**
 
-Batafsil: [`DEPLOY.md`](DEPLOY.md)
+Batafsil: [`DEPLOY-RENDER.md`](DEPLOY-RENDER.md) va [`DEPLOY.md`](DEPLOY.md)
 
 ## Fayllar
 

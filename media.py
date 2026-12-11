@@ -37,6 +37,7 @@ def ensure_ffmpeg() -> Path:
 
 FFMPEG = ensure_ffmpeg()
 FFMPEG_DIR = FFMPEG.parent
+os.environ["PATH"] = str(FFMPEG_DIR) + os.pathsep + os.environ.get("PATH", "")
 
 
 async def run_process(

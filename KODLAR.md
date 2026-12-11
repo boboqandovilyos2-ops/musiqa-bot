@@ -2,23 +2,26 @@
 
 Bot: **@musicplayeruz_bot** · Kutubxona: **aiogram 3** · Musiqa aniqlash: **Shazam**
 
-Bu faylda loyihadagi barcha kod fayllari to'liq keltirilgan.
+Bu faylda loyihadagi barcha kod va sozlash fayllari to'liq keltirilgan.
 
-## Fayllar tuzilmasi
+## Fayllar
 
-```
-musicbot/
-├── bot.py            # asosiy bot logikasi
-├── media.py          # ffmpeg, Shazam, yt-dlp yordamchilari
-├── storage.py        # SQLite foydalanuvchilar bazasi
-├── config.py         # .env sozlamalari
-├── control.pyw       # ish stolidagi boshqaruv oynasi
-├── requirements.txt  # Python kutubxonalari
-├── setup.bat         # kutubxonalarni o'rnatish
-├── start.bat         # botni ishga tushirish
-├── .env.example      # sozlamalar namunasi
-└── README.md         # qo'llanma
-```
+- `bot.py`
+- `health.py`
+- `media.py`
+- `storage.py`
+- `config.py`
+- `control.pyw`
+- `requirements.txt`
+- `render.yaml`
+- `.replit`
+- `replit.nix`
+- `.env.example`
+- `start.bat`
+- `setup.bat`
+- `README.md`
+- `DEPLOY-RENDER.md`
+- `DEPLOY.md`
 
 ---
 
@@ -54,6 +57,7 @@ from aiogram.types import (
     Message,
 )
 
+import health
 import media
 import storage
 from config import (
@@ -531,6 +535,8 @@ async def main() -> None:
     storage.init()
 
     bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    health_runner = None
+    keepalive_task: asyncio.Task | None = None
 
     try:
         me = await bot.get_me()
@@ -544,12 +550,24 @@ async def main() -> None:
         )
         logger.info("Musicbot ishga tushdi: @%s (%s)", me.username, me.full_name)
 
+        health_runner = await health.start_health_server()
+        if os.getenv("RENDER_EXTERNAL_URL"):
+            keepalive_task = asyncio.create_task(health.keep_alive())
+
         PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
         try:
             await dp.start_polling(bot)
         finally:
             PID_FILE.unlink(missing_ok=True)
     finally:
+        if keepalive_task is not None:
+            keepalive_task.cancel()
+            try:
+                await keepalive_task
+            except asyncio.CancelledError:
+                pass
+        if health_runner is not None:
+            await health_runner.cleanup()
         await bot.session.close()
 
 
@@ -560,7 +578,64 @@ if __name__ == "__main__":
         print("\nMusicbot to'xtatildi.")
 ```
 
----
+## health.py
+
+```python
+"""Render va boshqa hostinglar uchun health-check server."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+
+from aiohttp import ClientSession, ClientTimeout, web
+
+logger = logging.getLogger("musicbot.health")
+
+
+async def start_health_server() -> web.AppRunner | None:
+    """PORT berilgan bo'lsa, HTTP health-check serverini ishga tushiradi."""
+    port = (os.getenv("PORT") or "").strip()
+    if not port.isdigit():
+        return None
+
+    async def health(request: web.Request) -> web.Response:
+        return web.json_response({"ok": True, "service": "musicbot"})
+
+    app = web.Application()
+    app.router.add_get("/", health)
+    app.router.add_get("/health", health)
+
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", int(port))
+    await site.start()
+    logger.info("Health server %s-portda ishga tushdi", port)
+    return runner
+
+
+async def keep_alive() -> None:
+    """Render bepul web service uxlab qolmasligi uchun o'zini ping qiladi."""
+    base = (os.getenv("RENDER_EXTERNAL_URL") or "").strip().rstrip("/")
+    if not base:
+        return
+
+    url = f"{base}/health"
+    timeout = ClientTimeout(total=30)
+    await asyncio.sleep(60)
+
+    while True:
+        try:
+            async with ClientSession(timeout=timeout) as session:
+                async with session.get(url) as response:
+                    logger.info("Keep-alive: HTTP %s", response.status)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("Keep-alive xatosi", exc_info=True)
+        await asyncio.sleep(600)
+```
 
 ## media.py
 
@@ -587,7 +662,7 @@ def ensure_ffmpeg() -> Path:
     from config import BIN_DIR
 
     BIN_DIR.mkdir(parents=True, exist_ok=True)
-    target = BIN_DIR / "ffmpeg.exe"
+    target = BIN_DIR / ("ffmpeg.exe" if sys.platform == "win32" else "ffmpeg")
     if target.exists() and target.stat().st_size > 0:
         return target
 
@@ -595,11 +670,16 @@ def ensure_ffmpeg() -> Path:
     tmp = target.with_suffix(".tmp")
     shutil.copy2(source, tmp)
     tmp.replace(target)
+    try:
+        target.chmod(0o755)
+    except OSError:
+        pass
     return target
 
 
 FFMPEG = ensure_ffmpeg()
 FFMPEG_DIR = FFMPEG.parent
+os.environ["PATH"] = str(FFMPEG_DIR) + os.pathsep + os.environ.get("PATH", "")
 
 
 async def run_process(
@@ -770,8 +850,6 @@ async def close_quietly(path: Path) -> None:
         pass
 ```
 
----
-
 ## storage.py
 
 ```python
@@ -830,8 +908,6 @@ def all_user_ids() -> list[int]:
     return [int(row["user_id"]) for row in rows]
 ```
 
----
-
 ## config.py
 
 ```python
@@ -880,8 +956,6 @@ PID_FILE = BASE_DIR / "musicbot.pid"
 DB_FILE = BASE_DIR / "musicbot.db"
 BIN_DIR = BASE_DIR / "bin"
 ```
-
----
 
 ## control.pyw
 
@@ -1217,8 +1291,6 @@ if __name__ == "__main__":
     app.mainloop()
 ```
 
----
-
 ## requirements.txt
 
 ```text
@@ -1230,7 +1302,74 @@ imageio-ffmpeg>=0.5
 python-dotenv>=1.0
 ```
 
----
+## render.yaml
+
+```yaml
+services:
+  - type: web
+    name: musiqa-bot
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: pip install -r requirements.txt
+    startCommand: python bot.py
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_IDS
+        sync: false
+      - key: PYTHON_VERSION
+        value: "3.11.9"
+      - key: MAX_DOWNLOAD_MB
+        value: "45"
+      - key: MAX_MEDIA_SECONDS
+        value: "600"
+```
+
+## .replit
+
+```toml
+entrypoint = "bot.py"
+modules = ["python-3.11"]
+hidden = [".env", ".tmp", "bin", "*.db", "*.log", "*.pid", "*.zip", "__pycache__"]
+
+[gitHubImport]
+requiredFiles = [".replit", "replit.nix"]
+
+[deployment]
+deploymentTarget = "vm"
+build = "python -m pip install -r requirements.txt"
+run = ["python", "bot.py"]
+ignorePorts = true
+```
+
+## replit.nix
+
+```nix
+{ pkgs }: {
+  deps = [
+    pkgs.ffmpeg
+  ];
+}
+```
+
+## .env.example
+
+```ini
+# @BotFather dan olingan token (majburiy)
+BOT_TOKEN=
+
+# Admin Telegram ID(lar), vergul bilan ajratiladi (ixtiyoriy)
+ADMIN_IDS=
+
+# Yuklab olish chegarasi (MB)
+MAX_DOWNLOAD_MB=45
+
+# Media davomiyligi chegarasi (soniya)
+MAX_MEDIA_SECONDS=600
+```
 
 ## start.bat
 
@@ -1248,8 +1387,6 @@ if errorlevel 1 (
 
 start "" pythonw "%~dp0control.pyw"
 ```
-
----
 
 ## setup.bat
 
@@ -1284,30 +1421,13 @@ echo Tayyor! Endi start.bat faylini ishga tushiring.
 pause
 ```
 
----
-
-## .env.example
-
-```ini
-# @BotFather dan olingan token (majburiy)
-BOT_TOKEN=
-
-# Admin Telegram ID(lar), vergul bilan ajratiladi (ixtiyoriy)
-ADMIN_IDS=
-
-# Yuklab olish chegarasi (MB)
-MAX_DOWNLOAD_MB=45
-
-# Media davomiyligi chegarasi (soniya)
-MAX_MEDIA_SECONDS=600
-```
-
----
-
 ## README.md
 
 ```markdown
 # 🎧 Musicbot — musiqa aniqlovchi Telegram bot
+
+[![Render'ga joylash](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/boboqandovilyos2-ops/musiqa-bot)
+[![Replit'da ochish](https://replit.com/badge/github/boboqandovilyos2-ops/musiqa-bot)](https://replit.com/github/boboqandovilyos2-ops/musiqa-bot)
 
 Bot: **@musicplayeruz_bot**
 Admin: `1812022847`
@@ -1371,6 +1491,16 @@ python -m pip install -U yt-dlp
 - `/stats` — foydalanuvchilar soni va ish vaqti
 - `/broadcast <matn>` — barcha foydalanuvchilarga xabar
 
+## GitHub, Render va Replit
+
+- GitHub: **https://github.com/boboqandovilyos2-ops/musiqa-bot**
+- Render (tavsiya): **New → Blueprint** → repo tanlang → `BOT_TOKEN`,
+  `ADMIN_IDS` kiriting → **Apply**
+- Replit: **Create App → Import from GitHub** → repo tanlang →
+  Secrets: `BOT_TOKEN`, `ADMIN_IDS` → **Reserved VM**
+
+Batafsil: [`DEPLOY-RENDER.md`](DEPLOY-RENDER.md) va [`DEPLOY.md`](DEPLOY.md)
+
 ## Fayllar
 
 - `bot.py` — bot logikasi
@@ -1381,3 +1511,156 @@ python -m pip install -U yt-dlp
 - `bin/ffmpeg.exe` — video/audio ishlov berish
 ```
 
+## DEPLOY-RENDER.md
+
+```markdown
+# Render'ga joylashtirish
+
+Repo: **https://github.com/boboqandovilyos2-ops/musiqa-bot**
+
+Loyihada `render.yaml` tayyor. Render uni **Blueprint** sifatida o'qib,
+web service yaratadi.
+
+## 1. Bir bosishda
+
+Quyidagi havolani oching va GitHub bilan kiring:
+
+**https://render.com/deploy?repo=https://github.com/boboqandovilyos2-ops/musiqa-bot**
+
+Render `musiqa-bot` nomli web service yaratishni taklif qiladi.
+`BOT_TOKEN` va `ADMIN_IDS` qiymatlarini kiriting va **Apply** bosing.
+
+## 2. Qo'lda
+
+1. [dashboard.render.com](https://dashboard.render.com) → **New** →
+   **Blueprint**.
+2. GitHub'ga ulangan repo: `boboqandovilyos2-ops/musiqa-bot`.
+3. Blueprint nomi: `musiqa-bot`.
+4. **Apply**.
+5. Sozlamalarda:
+   - `BOT_TOKEN` — @BotFather bergan token
+   - `ADMIN_IDS` — admin Telegram ID (masalan `1812022847`)
+6. **Deploy** tugmasini bosing.
+
+## Sozlamalar
+
+`render.yaml` ichida:
+
+| Sozlama | Qiymat |
+|---|---|
+| `type` | `web` |
+| `plan` | `free` |
+| `region` | `frankfurt` |
+| `buildCommand` | `pip install -r requirements.txt` |
+| `startCommand` | `python bot.py` |
+| `healthCheckPath` | `/health` |
+
+`health.py` `$PORT` da kichik HTTP server ochadi. Render shu orqali
+xizmat tirikligini tekshiradi.
+
+## Bepul tarif haqida
+
+Render bepul web service 15 daqiqa kiruvchi so'rov bo'lmasa uxlab qoladi.
+Botning o'zi har 10 daqiqada `RENDER_EXTERNAL_URL/health` ga ping yuboradi
+(`health.keep_alive`), shu bilan uyg'oq turadi.
+
+Cheklovlar:
+
+- **512 MB RAM** — katta videolarni qayta ishlashda yetmasligi mumkin.
+- **Disk vaqtinchalik** — `musicbot.db` qayta deployda yangilanadi,
+  foydalanuvchilar statistikasi nolga tushishi mumkin.
+- Bepul xizmat sekinroq ishga tushadi (cold start).
+
+## 24/7 kafolatlangan variant (pullik)
+
+Agar bepul rejim barqaror bo'lmasa, **Background Worker** ga o'ting:
+
+```yaml
+services:
+  - type: worker
+    name: musiqa-bot-worker
+    runtime: python
+    plan: 0.5c-512mb   # $7/oy
+    region: frankfurt
+    buildCommand: pip install -r requirements.txt
+    startCommand: python bot.py
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_IDS
+        sync: false
+```
+
+Worker uchun `healthCheckPath` va `PORT` kerak emas; `health.py` PORT
+bo'lmasa hech narsa qilmaydi.
+
+## Muhim
+
+- Render'da bot ishga tushganda **kompyuterdagi bot to'xtatilgan** bo'lishi
+  shart. Aks holda Telegram `Conflict: terminated by other getUpdates`
+  xatosini beradi.
+- Token va baza repoga tushmaydi: `.gitignore` da `.env`, `*.db`,
+  `*.log` bor.
+- Deploy loglarini Render dashboard → **Logs** bo'limida ko'rish mumkin.
+```
+
+## DEPLOY.md
+
+```markdown
+# GitHub va Replit'ga joylashtirish
+
+## GitHub
+
+Repo: **https://github.com/boboqandovilyos2-ops/musiqa-bot**
+
+Kod `main` branchda saqlanadi. Maxfiy fayllar (`.env`, `musicbot.db`,
+loglar, `bin/ffmpeg.exe`) repoga qo'shilmaydi — ular `.gitignore` da.
+
+## Replit'ga import qilish
+
+1. [replit.com](https://replit.com) → **Create App** → **Import from GitHub**.
+2. `boboqandovilyos2-ops/musiqa-bot` repozitoriysini tanlang.
+3. Replit avtomatik `.replit` va `replit.nix` ni o'qiydi.
+4. **Tools → Secrets** bo'limiga qo'shing:
+   - `BOT_TOKEN` — @BotFather bergan token
+   - `ADMIN_IDS` — admin Telegram ID (masalan `1812022847`)
+5. **Run** tugmasini bosing — bot long polling rejimida ishlaydi.
+
+> `.env` fayl Replit'ga yuklanmaydi. Replit'da sozlamalar **Secrets**
+> orqali beriladi; `config.py` ularni muhit o'zgaruvchilaridan o'qiydi.
+
+## Deploy (24/7 ishlash)
+
+Telegram bot uzluksiz ulanish (long polling) ishlatgani uchun:
+
+1. **Publish** → **Adjust settings**.
+2. **Deployment type**: **Reserved VM** (botlar va background ish uchun).
+3. Rejim: **Background worker** / port talab qilinmaydi
+   (`.replit` da `ignorePorts = true`).
+4. **Publish** tugmasini bosing.
+
+Muhim:
+
+- **Autoscale** bot uchun mos emas — u bo'sh vaqtda to'xtab qoladi.
+- **Reserved VM** — doimiy ishlaydigan server, oylik to'lov talab qiladi.
+- Build buyrug'i `.replit` da:
+  `python -m pip install -r requirements.txt`.
+- ffmpeg `imageio-ffmpeg` orqali avtomatik olinadi; qo'shimcha ravishda
+  `replit.nix` da `pkgs.ffmpeg` ham bor.
+- `musicbot.db` SQLite fayli deployment qayta joylashtirilganda yangilanishi
+  mumkin. Foydalanuvchilar bazasi doimiy bo'lishi shart bo'lsa, tashqi
+  ma'lumotlar bazasiga (PostgreSQL) o'tish kerak.
+
+## Yangilanish
+
+Kod o'zgarganda:
+
+```bash
+git add .
+git commit -m "Yangilanish"
+git push
+```
+
+Replit'da **Git** panelidan `Pull` qiling yoki Replni qayta import qiling,
+so'ng qayta **Publish** qiling.
+```

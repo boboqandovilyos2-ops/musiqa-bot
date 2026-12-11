@@ -27,6 +27,7 @@ from aiogram.types import (
     Message,
 )
 
+import health
 import media
 import storage
 from config import (
@@ -504,6 +505,8 @@ async def main() -> None:
     storage.init()
 
     bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    health_runner = None
+    keepalive_task: asyncio.Task | None = None
 
     try:
         me = await bot.get_me()
@@ -517,12 +520,24 @@ async def main() -> None:
         )
         logger.info("Musicbot ishga tushdi: @%s (%s)", me.username, me.full_name)
 
+        health_runner = await health.start_health_server()
+        if os.getenv("RENDER_EXTERNAL_URL"):
+            keepalive_task = asyncio.create_task(health.keep_alive())
+
         PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
         try:
             await dp.start_polling(bot)
         finally:
             PID_FILE.unlink(missing_ok=True)
     finally:
+        if keepalive_task is not None:
+            keepalive_task.cancel()
+            try:
+                await keepalive_task
+            except asyncio.CancelledError:
+                pass
+        if health_runner is not None:
+            await health_runner.cleanup()
         await bot.session.close()
 
 

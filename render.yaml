@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: musiqa-bot
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: pip install -r requirements.txt
+    startCommand: python bot.py
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_IDS
+        sync: false
+      - key: PYTHON_VERSION
+        value: "3.11.9"
+      - key: MAX_DOWNLOAD_MB
+        value: "45"
+      - key: MAX_MEDIA_SECONDS
+        value: "600"
