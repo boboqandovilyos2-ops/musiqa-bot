@@ -14,15 +14,24 @@ if errorlevel 1 (
   exit /b 1
 )
 
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-if errorlevel 1 (
-  echo.
-  echo XATO: kutubxonalarni o'rnatib bo'lmadi.
-  pause
-  exit /b 1
+if not exist ".venv\Scripts\python.exe" (
+  echo Virtual muhit yaratilmoqda...
+  python -m venv .venv
+  if errorlevel 1 goto error
 )
+
+set "PY=.venv\Scripts\python.exe"
+"%PY%" -m pip install --upgrade pip
+"%PY%" -m pip install -r requirements.txt
+if errorlevel 1 goto error
 
 echo.
 echo Tayyor! Endi start.bat faylini ishga tushiring.
 pause
+exit /b 0
+
+:error
+echo.
+echo XATO: kutubxonalarni o'rnatib bo'lmadi.
+pause
+exit /b 1

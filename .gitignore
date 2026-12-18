@@ -19,9 +19,15 @@ __pycache__/
 # Windows uchun yuklangan ffmpeg (Replit/Linux'da avtomatik olinadi)
 bin/
 
+# Yuklangan kinolar
+downloads/
+
 # Arxitektura fayllari
 *.zip
 
 # Tizim fayllari
 .DS_Store
 Thumbs.db
+
+# PyCharm / IDE
+.idea/

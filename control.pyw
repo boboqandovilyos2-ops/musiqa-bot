@@ -1,5 +1,8 @@
+"""Musicbot — Ilyos uchun chiroyli boshqaruv paneli (bitta tugma)."""
+
 from __future__ import annotations
 
+import ctypes
 import os
 import subprocess
 import sys
@@ -7,22 +10,82 @@ from pathlib import Path
 
 import tkinter as tk
 from tkinter import messagebox
-from tkinter.scrolledtext import ScrolledText
 
 BASE = Path(__file__).resolve().parent
 PID_FILE = BASE / "musicbot.pid"
 LOG_FILE = BASE / "musicbot.log"
-PYTHON = Path(sys.executable)
+VENV_PYTHON = BASE / ".venv" / "Scripts" / "python.exe"
 CREATE_NO_WINDOW = 0x08000000
+MUTEX_NAME = "MusicbotControlIlyos2026"
 
-BG = "#0b1324"
-PANEL = "#121d33"
+BG_TOP = "#050a14"
+BG_BOTTOM = "#0d1b33"
+CARD = "#0a1424"
+CARD_BORDER = "#1c2c48"
 GOLD = "#d9b26a"
-GOLD_DARK = "#0b1324"
-TEXT = "#e7edf7"
-MUTED = "#8fa3c0"
-GREEN = "#34d399"
-RED = "#f87171"
+GOLD_LIGHT = "#f0d79f"
+TEXT = "#eef3fb"
+MUTED = "#93a5c0"
+DIM = "#5f7494"
+GREEN = "#38d39f"
+RED = "#ff7b8a"
+BTN_STOP_BG = "#3a1420"
+BTN_STOP_BORDER = "#8a3342"
+
+
+def enable_dpi_awareness() -> None:
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+
+def _blend(first: str, second: str, ratio: float) -> str:
+    a = tuple(int(first[i : i + 2], 16) for i in (1, 3, 5))
+    b = tuple(int(second[i : i + 2], 16) for i in (1, 3, 5))
+    mixed = tuple(round(x + (y - x) * ratio) for x, y in zip(a, b))
+    return "#" + "".join(f"{value:02x}" for value in mixed)
+
+
+def round_rect(canvas: tk.Canvas, x1, y1, x2, y2, radius, **kwargs):
+    points = [
+        x1 + radius, y1,
+        x2 - radius, y1,
+        x2, y1,
+        x2, y1 + radius,
+        x2, y2 - radius,
+        x2, y2,
+        x2 - radius, y2,
+        x1 + radius, y2,
+        x1, y2,
+        x1, y2 - radius,
+        x1, y1 + radius,
+        x1, y1,
+    ]
+    return canvas.create_polygon(
+        points, smooth=True, splinesteps=28, **kwargs
+    )
+
+
+def _tasklist(pid: int) -> str:
+    """tasklist chiqishini Windows OEM kodlashida xavfsiz o'qiydi."""
+    try:
+        result = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+            capture_output=True,
+            timeout=8,
+            creationflags=CREATE_NO_WINDOW,
+        )
+    except Exception:
+        return ""
+    raw = result.stdout or b""
+    try:
+        return raw.decode("oem", errors="replace")
+    except LookupError:
+        return raw.decode("mbcs", errors="replace")
 
 
 def is_bot_running(proc: subprocess.Popen | None) -> bool:
@@ -34,238 +97,239 @@ def is_bot_running(proc: subprocess.Popen | None) -> bool:
         pid = int(PID_FILE.read_text(encoding="utf-8").strip())
     except (OSError, ValueError):
         return False
-    try:
-        result = subprocess.run(
-            ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
-            capture_output=True,
-            text=True,
-            timeout=8,
-            creationflags=CREATE_NO_WINDOW,
-        )
-    except Exception:
-        return False
-    output = (result.stdout or "").lower()
+    output = _tasklist(pid).lower()
     return str(pid) in output and "python" in output
 
 
-class MusicbotControl(tk.Tk):
+def running_pid(proc: subprocess.Popen | None) -> int | None:
+    if proc is not None and proc.poll() is None:
+        return proc.pid
+    if not PID_FILE.exists():
+        return None
+    try:
+        pid = int(PID_FILE.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+    return pid if str(pid) in _tasklist(pid) else None
+
+
+class MusicbotPanel(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.proc: subprocess.Popen | None = None
         self.log_handle = None
         self.last_log_text = ""
+        self._busy = False
+        self._running_ui: bool | None = None
 
-        self.title("Musicbot — boshqaruv")
-        self.geometry("760x580")
-        self.minsize(660, 500)
-        self.configure(bg=BG)
+        self.title("Musicbot — Ilyos")
+        self.geometry("780x706")
+        self.resizable(False, False)
+        self.configure(bg=BG_TOP)
         try:
             self.iconbitmap(str(BASE / "icon.ico"))
         except tk.TclError:
             pass
 
-        self._build()
+        self.canvas = tk.Canvas(
+            self, width=780, height=706, highlightthickness=0, bg=BG_TOP
+        )
+        self.canvas.pack(fill="both", expand=True)
+
+        self._draw()
         self._refresh()
         self._tail_log()
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
+        self.after(50, self._show_window)
 
-    def _build(self) -> None:
-        header = tk.Frame(self, bg=BG)
-        header.pack(fill="x", padx=26, pady=(22, 10))
+    def _show_window(self) -> None:
+        """Oyna yashirin holatda ishga tushsa ham uni ko'rinadigan qiladi."""
+        try:
+            self.deiconify()
+            self.lift()
+        except tk.TclError:
+            pass
 
-        tk.Label(
-            header,
-            text="🎧  Musicbot",
-            font=("Segoe UI", 24, "bold"),
-            bg=BG,
-            fg=TEXT,
-        ).pack(anchor="w")
-        tk.Label(
-            header,
-            text="@musicplayeruz_bot · musiqa aniqlovchi bot",
-            font=("Segoe UI", 10),
-            bg=BG,
-            fg=MUTED,
-        ).pack(anchor="w", pady=(4, 0))
+    # -- chizish ---------------------------------------------------------
+    def _draw(self) -> None:
+        c = self.canvas
+        width, height = 780, 706
+        for y in range(0, height, 2):
+            color = _blend(BG_TOP, BG_BOTTOM, y / height)
+            c.create_line(0, y, width, y, fill=color)
 
-        status_card = tk.Frame(self, bg=PANEL, highlightthickness=1, highlightbackground="#22314d")
-        status_card.pack(fill="x", padx=26, pady=(10, 12))
+        # nozik yorug'lik
+        c.create_oval(-120, -180, 420, 220, fill="#0f1f3a", outline="")
 
-        status_inner = tk.Frame(status_card, bg=PANEL)
-        status_inner.pack(fill="x", padx=18, pady=16)
-
-        self.dot = tk.Label(
-            status_inner,
-            text="●",
-            font=("Segoe UI", 16),
-            bg=PANEL,
-            fg=RED,
+        # sarlavha
+        c.create_text(
+            36, 34,
+            text="♫  MUSICBOT",
+            anchor="w",
+            fill=GOLD,
+            font=("Segoe UI Semibold", 13),
         )
-        self.dot.pack(side="left", padx=(0, 8))
+        c.create_text(
+            182, 35,
+            text="CONTROL",
+            anchor="w",
+            fill=DIM,
+            font=("Segoe UI", 9),
+        )
 
-        self.status_label = tk.Label(
-            status_inner,
+        # holat pill
+        round_rect(
+            c, 592, 21, 748, 51, 15,
+            fill=CARD, outline=CARD_BORDER, width=1,
+        )
+        self.status_dot = c.create_text(
+            614, 36, text="●", fill=RED, font=("Segoe UI", 12)
+        )
+        self.status_pill = c.create_text(
+            632, 36,
             text="To'xtatilgan",
-            font=("Segoe UI", 13, "bold"),
-            bg=PANEL,
-            fg=TEXT,
-        )
-        self.status_label.pack(side="left")
-
-        self.hint_label = tk.Label(
-            status_inner,
-            text="Botni ishga tushirish uchun «Ishga tushirish» tugmasini bosing",
+            anchor="w",
+            fill=MUTED,
             font=("Segoe UI", 9),
-            bg=PANEL,
-            fg=MUTED,
         )
-        self.hint_label.pack(side="right")
 
-        buttons = tk.Frame(self, bg=BG)
-        buttons.pack(fill="x", padx=26, pady=(0, 14))
-
-        self.start_button = tk.Button(
-            buttons,
-            text="▶  Ishga tushirish",
-            font=("Segoe UI", 12, "bold"),
-            bg=GOLD,
-            fg=GOLD_DARK,
-            activebackground="#e7c583",
-            activeforeground=GOLD_DARK,
-            relief="flat",
-            bd=0,
-            padx=22,
-            pady=11,
-            cursor="hand2",
-            command=self.start_bot,
+        # avatar
+        c.create_oval(
+            48, 92, 144, 188,
+            outline="#2a3b5c", width=2, fill="#101f38",
         )
-        self.start_button.pack(side="left")
-
-        self.stop_button = tk.Button(
-            buttons,
-            text="■  To'xtatish",
-            font=("Segoe UI", 12, "bold"),
-            bg=PANEL,
-            fg=RED,
-            activebackground="#1b2a46",
-            activeforeground=RED,
-            relief="flat",
-            bd=0,
-            padx=22,
-            pady=11,
-            cursor="hand2",
-            command=self.stop_bot,
+        c.create_oval(
+            54, 98, 138, 182,
+            outline=GOLD, width=2, fill="#12233e",
         )
-        self.stop_button.pack(side="left", padx=(10, 0))
+        c.create_text(
+            96, 140,
+            text="I",
+            fill=GOLD_LIGHT,
+            font=("Georgia", 34, "bold"),
+        )
 
-        tk.Label(
-            buttons,
-            text="Telegram: @musicplayeruz_bot",
+        # salomlashish
+        c.create_text(
+            168, 116,
+            text="Assalomu alaykum, Ilyos!",
+            anchor="w",
+            fill=TEXT,
+            font=("Segoe UI Semibold", 23),
+        )
+        c.create_text(
+            168, 154,
+            text="Telegram botni boshlang — hamma sizni kutmoqda.",
+            anchor="w",
+            fill=MUTED,
+            font=("Segoe UI", 11),
+        )
+        c.create_text(
+            168, 180,
+            text="Musiqa  ·  Qisqa video  ·  Kino (7 GB gacha)",
+            anchor="w",
+            fill=GOLD,
             font=("Segoe UI", 9),
-            bg=BG,
-            fg=MUTED,
-        ).pack(side="right")
+        )
 
-        log_card = tk.Frame(self, bg=PANEL, highlightthickness=1, highlightbackground="#22314d")
-        log_card.pack(fill="both", expand=True, padx=26, pady=(0, 22))
+        # chiplar
+        chips = [
+            (38, 214, 244, 248, "@musicplayeruz_bot"),
+            (256, 214, 396, 248, "🎵   🎬   🍿"),
+            (408, 214, 560, 248, "⚡  Tez yuklash"),
+        ]
+        for x1, y1, x2, y2, label in chips:
+            round_rect(
+                c, x1, y1, x2, y2, 17,
+                fill="#0b1628", outline=CARD_BORDER, width=1,
+            )
+            c.create_text(
+                (x1 + x2) / 2, (y1 + y2) / 2,
+                text=label,
+                fill=MUTED if label.startswith("@") else TEXT,
+                font=("Segoe UI", 9),
+            )
 
-        log_header = tk.Frame(log_card, bg=PANEL)
-        log_header.pack(fill="x", padx=16, pady=(12, 4))
-        tk.Label(
-            log_header,
-            text="Jurnal",
-            font=("Segoe UI", 10, "bold"),
-            bg=PANEL,
-            fg=MUTED,
-        ).pack(side="left")
-        tk.Label(
-            log_header,
+        # bitta katta tugma
+        self.button_bg = round_rect(
+            c, 240, 286, 540, 352, 33,
+            fill=GOLD, outline=GOLD_LIGHT, width=1, tags=("toggle",),
+        )
+        self.button_text = c.create_text(
+            390, 319,
+            text="▶   Boshlash",
+            fill="#0b1324",
+            font=("Segoe UI Semibold", 16),
+            tags=("toggle",),
+        )
+        c.tag_bind("toggle", "<Button-1>", lambda _event: self.toggle())
+        c.tag_bind(
+            "toggle", "<Enter>",
+            lambda _event: c.configure(cursor="hand2"),
+        )
+        c.tag_bind(
+            "toggle", "<Leave>",
+            lambda _event: c.configure(cursor=""),
+        )
+
+        self.sub_status = c.create_text(
+            390, 374,
+            text="●  Bot to'xtatilgan · boshlash uchun tugmani bosing",
+            fill=DIM,
+            font=("Segoe UI", 9),
+        )
+
+        # jurnal kartasi
+        round_rect(
+            c, 32, 400, 748, 646, 18,
+            fill=CARD, outline=CARD_BORDER, width=1,
+        )
+        c.create_text(
+            50, 418,
+            text="JURNAL",
+            anchor="w",
+            fill=DIM,
+            font=("Segoe UI Semibold", 9),
+        )
+        c.create_text(
+            730, 418,
             text=str(LOG_FILE),
-            font=("Segoe UI", 8),
-            bg=PANEL,
-            fg="#5b6f8f",
-        ).pack(side="right")
+            anchor="e",
+            fill="#3f5474",
+            font=("Segoe UI", 7),
+        )
 
-        self.log_view = ScrolledText(
-            log_card,
-            bg="#0a0f1c",
-            fg="#b9c8dd",
+        self.log_view = tk.Text(
+            c,
+            width=1,
+            height=1,
+            bg="#060d18",
+            fg="#8fa5c2",
             insertbackground=TEXT,
             relief="flat",
             bd=0,
-            font=("Consolas", 9),
             wrap="word",
+            font=("Consolas", 9),
+            padx=12,
+            pady=10,
             state="disabled",
         )
-        self.log_view.pack(fill="both", expand=True, padx=14, pady=(0, 14))
+        c.create_window(
+            48, 432,
+            window=self.log_view,
+            width=668,
+            height=196,
+            anchor="nw",
+        )
 
-        self.protocol("WM_DELETE_WINDOW", self.on_close)
+        c.create_text(
+            390, 668,
+            text="Ilyos  ·  @musicplayeruz_bot  ·  tez va chiroyli",
+            fill=DIM,
+            font=("Segoe UI", 8),
+        )
 
-    def start_bot(self) -> None:
-        if is_bot_running(self.proc):
-            messagebox.showinfo("Musicbot", "Bot allaqachon ishlayapti.")
-            return
-
-        if not (BASE / "bot.py").exists():
-            messagebox.showerror("Xato", "bot.py topilmadi.")
-            return
-
-        LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-        self.log_handle = open(LOG_FILE, "a", encoding="utf-8")
-
-        env = os.environ.copy()
-        env["PYTHONIOENCODING"] = "utf-8"
-        env["PYTHONUNBUFFERED"] = "1"
-
-        python = str(PYTHON)
-        if python.lower().endswith("pythonw.exe"):
-            python = str(Path(python).with_name("python.exe"))
-
-        try:
-            self.proc = subprocess.Popen(
-                [python, str(BASE / "bot.py")],
-                cwd=str(BASE),
-                stdout=self.log_handle,
-                stderr=subprocess.STDOUT,
-                env=env,
-                creationflags=CREATE_NO_WINDOW,
-            )
-        except Exception as exc:
-            messagebox.showerror("Xato", f"Botni ishga tushirib bo'lmadi:\n{exc}")
-            return
-
-        self._append_log_line("--- Bot ishga tushirilmoqda ---")
-        self._refresh()
-
-    def stop_bot(self) -> None:
-        pid = None
-        if self.proc is not None and self.proc.poll() is None:
-            pid = self.proc.pid
-
-        if pid is None and PID_FILE.exists():
-            try:
-                pid = int(PID_FILE.read_text(encoding="utf-8").strip())
-            except (OSError, ValueError):
-                pid = None
-
-        if pid is not None:
-            subprocess.run(
-                ["taskkill", "/PID", str(pid), "/T", "/F"],
-                capture_output=True,
-                creationflags=CREATE_NO_WINDOW,
-            )
-
-        self.proc = None
-        if self.log_handle is not None:
-            try:
-                self.log_handle.close()
-            except OSError:
-                pass
-            self.log_handle = None
-
-        PID_FILE.unlink(missing_ok=True)
-        self._append_log_line("--- Bot to'xtatildi ---")
-        self._refresh()
-
+    # -- log -------------------------------------------------------------
     def _append_log_line(self, text: str) -> None:
         try:
             with open(LOG_FILE, "a", encoding="utf-8") as handle:
@@ -273,23 +337,24 @@ class MusicbotControl(tk.Tk):
         except OSError:
             pass
 
-    def _refresh(self) -> None:
-        running = is_bot_running(self.proc)
-        if running:
-            self.dot.configure(fg=GREEN)
-            self.status_label.configure(text="Ishlamoqda", fg=TEXT)
-            self.hint_label.configure(text="Bot Telegram'da javob bermoqda")
-            self.start_button.configure(state="disabled", bg="#2a3550", cursor="arrow")
-            self.stop_button.configure(state="normal")
-            self.stop_button.configure(fg=RED)
-        else:
-            self.dot.configure(fg=RED)
-            self.status_label.configure(text="To'xtatilgan", fg=TEXT)
-            self.hint_label.configure(text="Botni ishga tushirish uchun tugmani bosing")
-            self.start_button.configure(state="normal", bg=GOLD, cursor="hand2")
-            self.stop_button.configure(state="normal", fg=RED)
-
-        self.after(1500, self._refresh)
+    @staticmethod
+    def _clean_log(text: str) -> str:
+        """Faqat foydali qatorlarni qoldiradi (eski conflict/traceback shovqinisiz)."""
+        keep: list[str] = []
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("---"):
+                keep.append(stripped)
+                continue
+            if (
+                len(stripped) >= 19
+                and stripped[4] == "-"
+                and stripped[7] == "-"
+                and stripped[10] == " "
+                and stripped[13] == ":"
+            ):
+                keep.append(stripped)
+        return "\n".join(keep[-120:])
 
     def _tail_log(self) -> None:
         text = ""
@@ -303,6 +368,7 @@ class MusicbotControl(tk.Tk):
         except OSError:
             text = ""
 
+        text = self._clean_log(text)
         if text != self.last_log_text:
             self.last_log_text = text
             self.log_view.configure(state="normal")
@@ -311,19 +377,150 @@ class MusicbotControl(tk.Tk):
             self.log_view.see("end")
             self.log_view.configure(state="disabled")
 
-        self.after(1200, self._tail_log)
+        self.after(1500, self._tail_log)
 
+    # -- holat -----------------------------------------------------------
+    def _python(self) -> Path:
+        python = VENV_PYTHON if VENV_PYTHON.exists() else Path(sys.executable)
+        if python.name.lower() == "pythonw.exe":
+            replacement = python.with_name("python.exe")
+            if replacement.exists():
+                python = replacement
+        return python
+
+    def toggle(self) -> None:
+        if self._busy:
+            return
+        if is_bot_running(self.proc):
+            self.stop_bot()
+        else:
+            self.start_bot()
+
+    def start_bot(self) -> None:
+        if not (BASE / "bot.py").exists():
+            messagebox.showerror("Xato", "bot.py topilmadi.")
+            return
+
+        LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self.log_handle = open(LOG_FILE, "a", encoding="utf-8")
+        except OSError as exc:
+            messagebox.showerror("Xato", f"Jurnal faylini ochib bo'lmadi:\n{exc}")
+            return
+
+        env = os.environ.copy()
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUNBUFFERED"] = "1"
+        env["MUSICBOT_CONTROL"] = "1"
+
+        try:
+            self.proc = subprocess.Popen(
+                [str(self._python()), str(BASE / "bot.py")],
+                cwd=str(BASE),
+                stdout=self.log_handle,
+                stderr=subprocess.STDOUT,
+                env=env,
+                creationflags=CREATE_NO_WINDOW,
+            )
+        except Exception as exc:
+            messagebox.showerror("Xato", f"Botni ishga tushirib bo'lmadi:\n{exc}")
+            return
+
+        self._append_log_line("--- Bot ishga tushirilmoqda (Ilyos) ---")
+        self._busy = True
+        self.after(1800, self._start_done)
+
+    def _start_done(self) -> None:
+        self._busy = False
+        self._refresh_once()
+
+    def stop_bot(self) -> None:
+        pid = running_pid(self.proc)
+        if pid is not None:
+            subprocess.run(
+                ["taskkill", "/PID", str(pid), "/T", "/F"],
+                capture_output=True,
+                creationflags=CREATE_NO_WINDOW,
+            )
+        self.proc = None
+        if self.log_handle is not None:
+            try:
+                self.log_handle.close()
+            except OSError:
+                pass
+            self.log_handle = None
+        PID_FILE.unlink(missing_ok=True)
+        self._append_log_line("--- Bot to'xtatildi ---")
+        self._refresh_once()
+
+    def _refresh(self) -> None:
+        self._refresh_once()
+        self.after(1200, self._refresh)
+
+    def _refresh_once(self) -> None:
+        running = is_bot_running(self.proc)
+        pid = running_pid(self.proc) if running else None
+        if running == self._running_ui:
+            return
+        self._running_ui = running
+
+        c = self.canvas
+        if running:
+            c.itemconfigure(self.status_dot, fill=GREEN)
+            c.itemconfigure(self.status_pill, text="Ishlamoqda", fill=GREEN)
+            c.itemconfigure(
+                self.button_bg, fill=BTN_STOP_BG, outline=BTN_STOP_BORDER
+            )
+            c.itemconfigure(self.button_text, text="■   To'xtatish", fill=RED)
+            detail = "●  Bot ishlamoqda"
+            if pid:
+                detail += f"  ·  PID {pid}"
+            c.itemconfigure(self.sub_status, text=detail, fill=GREEN)
+        else:
+            c.itemconfigure(self.status_dot, fill=RED)
+            c.itemconfigure(self.status_pill, text="To'xtatilgan", fill=MUTED)
+            c.itemconfigure(self.button_bg, fill=GOLD, outline=GOLD_LIGHT)
+            c.itemconfigure(
+                self.button_text, text="▶   Boshlash", fill="#0b1324"
+            )
+            c.itemconfigure(
+                self.sub_status,
+                text="●  Bot to'xtatilgan · boshlash uchun tugmani bosing",
+                fill=DIM,
+            )
+
+    # -- yopish ----------------------------------------------------------
     def on_close(self) -> None:
         if is_bot_running(self.proc):
-            if not messagebox.askyesno(
+            stop = messagebox.askyesno(
                 "Musicbot",
-                "Bot ishlayapti.\n\nTo'xtatib, oynani yopasizmi?",
-            ):
-                return
-            self.stop_bot()
+                "Bot ishlayapti.\n\n"
+                "Botni to'xtatib, oynani yopasizmi?\n\n"
+                "«Yo'q» — bot ishlashda davom etadi.",
+            )
+            if stop:
+                self.stop_bot()
         self.destroy()
 
 
-if __name__ == "__main__":
-    app = MusicbotControl()
+def main() -> None:
+    enable_dpi_awareness()
+    ctypes.set_last_error(0)
+    mutex = ctypes.windll.kernel32.CreateMutexW(None, False, MUTEX_NAME)
+    if not mutex:
+        messagebox.showerror("Musicbot", "Boshqaruv panelini ishga tushirib bo'lmadi.")
+        return
+    if ctypes.get_last_error() == 183:
+        ctypes.windll.kernel32.CloseHandle(mutex)
+        messagebox.showinfo("Musicbot", "Boshqaruv paneli allaqachon ochiq.")
+        return
+    app = MusicbotPanel()
     app.mainloop()
+    try:
+        ctypes.windll.kernel32.CloseHandle(mutex)
+    except Exception:
+        pass
+
+
+if __name__ == "__main__":
+    main()
