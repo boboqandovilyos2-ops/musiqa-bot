@@ -53,12 +53,25 @@ Birinchi marta `setup.bat` ni ishga tushiring — u `.venv` virtual muhitini
 yaratib, kerakli kutubxonalarni o'rnatadi. So'ng `.env.example` dan nusxa
 olib `.env` deb nomlang va `BOT_TOKEN` ni yozing.
 
-Shundan keyin ish stolidagi **Musicbot** yorlig'ini ikki marta bosing
-(yoki `start.bat`). Ochilgan oynada:
+Shundan keyin ish stolidagi **Musicbot Boshqaruv** yorlig'ini ikki marta
+bosing (yoki `panel.vbs`, `panel.bat`, `start.bat`). Panel oynasida:
 
-- **▶ Boshlash / ■ To'xtatish** — bitta katta tugma botni yoqadi yoki
-  o'chiradi; holat yuqorida yashil/qizil ko'rsatiladi
-- Pastda bot jurnali va ishlab turgan PID ko'rinadi
+- **Holat va boshqaruv:** ▶ Ishga tushirish, ⏹ To'xtatish, 🔄 Qayta ishga
+  tushirish, 🩺 Tekshirish; PID va Health holati ko'rsatiladi
+- **Tezkor amallar:** Telegramni ochish, Musiqa rejimi, Yuklamalar papkasi,
+  ish stoliga yorliq qo'shish
+- **Buyruqlar:** `/start`, `/menu`, `/music`, `/video`, `/movie`, `/stats`,
+  `/report`, `/broadcast`, `/id`, `/help` — tugma buyruqni nusxalaydi va
+  Telegramni ochadi (Telegram Bot API foydalanuvchi nomidan buyruq yubora olmaydi)
+- **Xabar:** qo'shiq nomi yoki havolani nusxalab Telegramni ochish; admin uchun
+  `/broadcast matn` tayyorlash
+- **Jurnal:** oxirgi 100 qator, jurnal va konsol xatolarini ochish
+- **Sozlamalar:** bot, token holati (qiymati ko'rsatilmaydi), adminlar, limitlar,
+  yuklamalar papkasi, baza hajmi; `.env` va papkani ochish
+
+Panel oynasini yopish botni to'xtatmaydi — bot fonda ishlashda davom etadi.
+Faqat holatni ko'rish uchun: `.venv\Scripts\python.exe control_panel.py --status`.
+Yorliqni qayta yaratish: `.venv\Scripts\python.exe control_panel.py --shortcut`.
 
 ## Sozlamalar
 
@@ -121,6 +134,9 @@ Batafsil: [`DEPLOY-RENDER.md`](DEPLOY-RENDER.md) va [`DEPLOY.md`](DEPLOY.md)
 - `bot.py` — bot logikasi va kategoriyalar
 - `media.py` — ffmpeg, Shazam, yt-dlp yuklash/siqish yordamchilari
 - `storage.py` — SQLite (foydalanuvchilar, qidiruv tarixi, hisobotlar)
-- `control.pyw` — Ilyos uchun bitta tugmali chiroyli boshqaruv paneli
+- `control_panel.py` — Windows boshqaruv paneli (holat, start/stop, buyruqlar, jurnal)
+- `test_control_panel.py` — panel uchun avtomatik testlar
+- `panel.vbs`, `panel.bat`, `start.bat` — panelni ochish
+- `control.pyw` — eski yorliqlar uchun moslik (yangi panelni ochadi)
 - `icon.ico` — ilova ikonkasi
 - `bin/ffmpeg.exe` — video/audio ishlov berish
